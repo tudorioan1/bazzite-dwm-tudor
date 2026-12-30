@@ -1,0 +1,4 @@
+# Optional minimum filesystem size for qcow2/raw disk image builds.
+[[customizations.filesystem]]
+mountpoint = "/"
+minsize = "30 GiB"

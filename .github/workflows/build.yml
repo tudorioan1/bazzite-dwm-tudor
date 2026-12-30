@@ -1,0 +1,100 @@
+name: Build and publish Bazzite dwm-tudor
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+  schedule:
+    - cron: '15 10 * * 1'
+  workflow_dispatch:
+    inputs:
+      nvidia_variant:
+        description: 'Choose the NVIDIA driver family for your GPU'
+        type: choice
+        required: true
+        default: open
+        options:
+          - open
+          - legacy
+      dwm_ref:
+        description: 'dwm-tudor branch or tag to build'
+        type: string
+        required: true
+        default: main
+
+env:
+  NVIDIA_VARIANT: ${{ inputs.nvidia_variant || vars.NVIDIA_VARIANT || 'open' }}
+  DWMTUDOR_REF: ${{ inputs.dwm_ref || 'main' }}
+
+jobs:
+  build:
+    name: Build and push OCI image
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Maximize build space
+        uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
+
+      - name: Install Podman
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman
+
+      - name: Prepare image reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMAGE_NAME="$(basename "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          IMAGE_REGISTRY="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+          if [[ "$NVIDIA_VARIANT" == "legacy" ]]; then
+            BASE_IMAGE="ghcr.io/ublue-os/bazzite-nvidia:stable"
+          else
+            BASE_IMAGE="ghcr.io/ublue-os/bazzite-nvidia-open:stable"
+          fi
+          IMAGE_REF="${IMAGE_REGISTRY}/${IMAGE_NAME}:latest"
+          {
+            echo "IMAGE_NAME=${IMAGE_NAME}"
+            echo "IMAGE_REGISTRY=${IMAGE_REGISTRY}"
+            echo "BASE_IMAGE=${BASE_IMAGE}"
+            echo "IMAGE_REF=${IMAGE_REF}"
+          } >> "$GITHUB_ENV"
+          echo "Building ${IMAGE_REF} from ${BASE_IMAGE} (dwm-tudor ${DWMTUDOR_REF})"
+
+      - name: Login to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GH_TOKEN" | podman login ghcr.io \
+            --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build image
+        run: |
+          podman build --pull=always \
+            --build-arg "BASE_IMAGE=${BASE_IMAGE}" \
+            --build-arg "DWMTUDOR_REF=${DWMTUDOR_REF}" \
+            --tag "${IMAGE_REF}" \
+            --file Containerfile .
+
+      - name: Push image
+        id: push
+        run: |
+          podman push --digestfile=/tmp/image-digest "${IMAGE_REF}"
+          echo "digest=$(cat /tmp/image-digest)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign image
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          cosign sign -y --key env://COSIGN_PRIVATE_KEY \
+            "${IMAGE_REGISTRY}/${IMAGE_NAME}@${DIGEST}"

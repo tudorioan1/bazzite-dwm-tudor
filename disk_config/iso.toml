@@ -1,0 +1,6 @@
+# bootc-image-builder Anaconda installer ISO customizations.
+# The actual target image is supplied by build-disk.yml via the image input.
+[customizations.iso]
+volume_id = "BAZZITE_DWMTUDOR"
+application_id = "Bazzite dwm-tudor"
+publisher = "Bazzite dwm-tudor custom image"
