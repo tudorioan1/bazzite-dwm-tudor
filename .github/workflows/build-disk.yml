@@ -1,3 +1,4 @@
+
 name: Build installable ISO
 
 on:
@@ -12,8 +13,10 @@ jobs:
   build-iso:
     name: Build Anaconda installer ISO
     runs-on: ubuntu-26.04
+
     env:
       BIB_IMAGE: quay.io/centos-bootc/bootc-image-builder:latest
+
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -22,8 +25,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           IMAGE_NAME="$(basename "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
           IMAGE_REGISTRY="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+
           {
             echo "IMAGE_NAME=${IMAGE_NAME}"
             echo "IMAGE_REGISTRY=${IMAGE_REGISTRY}"
@@ -35,8 +40,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
+
           printf '%s' "$GH_TOKEN" | podman login ghcr.io \
-            --username "$GITHUB_ACTOR" --password-stdin
+            --username "$GITHUB_ACTOR" \
+            --password-stdin
 
       - name: Build ISO
         id: build
@@ -47,7 +55,9 @@ jobs:
           image: ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_NAME }}:latest
           chown: ${{ env.USER_UID }}:${{ env.USER_GID }}
           types: anaconda-iso
-          additional-args: --use-librepo=True
+          additional-args: >-
+            --use-librepo=True
+            --force-repo=https://download.fedoraproject.org/pub/fedora/linux/releases/45/Everything/x86_64/os/
 
       - name: Upload ISO and checksums
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
