@@ -51,10 +51,8 @@ install_optional flameshot
 # Fedora ships dex-autostart with a different executable name than the upstream
 # setup expects. Provide the compatibility command used by dwm-tudor scripts.
 if command -v dex-autostart >/dev/null 2>&1 && ! command -v dex >/dev/null 2>&1; then
-    install -d -m 0755 /usr/local/bin
-    ln -s "$(command -v dex-autostart)" /usr/local/bin/dex
+    ln -s "$(command -v dex-autostart)" /usr/bin/dex
 fi
-
 SRC_DIR="$(mktemp -d /tmp/dwm-tudor.XXXXXX)"
 cleanup() { rm -rf "$SRC_DIR"; }
 trap cleanup EXIT
@@ -80,8 +78,8 @@ make
 # Makefile supports staging USER_HOME/CFG_DIR/DATA_DIR. Install defaults into
 # /etc/skel so each newly-created user receives the upstream dotfiles.
 make install \
-    PREFIX=/usr/local \
-    MANPREFIX=/usr/local/share/man \
+    PREFIX=/usr \
+    MANPREFIX=/usr/share/man \
     USER_HOME=/etc/skel \
     CFG_DIR=/etc/skel/.config \
     DATA_DIR=/etc/skel/.local/share/dwm-tudor \
@@ -98,14 +96,14 @@ if curl -fL --retry 3 \
     cc -O2 -std=c99 -DXPRINTIDLE_VERSION="\"${XPRINTIDLE_VERSION}\"" \
        -o "$XPRINTIDLE_TMP/xprintidle" \
        "$XPRINTIDLE_TMP/xprintidle.c" -lXss -lXext -lX11; then
-    install -Dm755 "$XPRINTIDLE_TMP/xprintidle" /usr/local/bin/xprintidle
+    install -Dm755 "$XPRINTIDLE_TMP/xprintidle" /usr/bin/xprintidle
 else
     warn "Could not build xprintidle; dwm-tudor's auto-sleep feature may be unavailable."
 fi
 rm -rf "$XPRINTIDLE_TMP"
 
 # System-wide Nerd Fonts, matching the upstream Fedora installer's font set.
-FONT_DIR=/usr/local/share/fonts/dwm-tudor
+FONT_DIR=/usr/share/fonts/dwm-tudor
 mkdir -p "$FONT_DIR"
 FONT_TMP="$(mktemp -d /tmp/dwm-fonts.XXXXXX)"
 fetch_font_zip() {
@@ -161,8 +159,8 @@ systemctl set-default graphical.target || true
 
 # Refresh font cache and verify the session entry exists.
 fc-cache -f >/dev/null 2>&1 || true
-test -x /usr/local/bin/dwm
-test -x /usr/local/bin/dwm-session
+test -x /usr/bin/dwm
+test -x /usr/bin/dwm-session
 test -f /usr/share/xsessions/dwm.desktop
 
 log "dwm-tudor image layer is ready"
