@@ -1,5 +1,6 @@
 # Bazzite dwm-tudor (NVIDIA)
 
+#### ***WARNING!*** - This configuration is currently alpha and mostly not stable. Not recommended for daily use. Bugs will be fixed in future releases.
 
 Custom bootc image based on Bazzite NVIDIA with the upstream [dwm-tudor](https://github.com/tudorioan1/dwm-tudor) desktop installed as an X11 session.
 
