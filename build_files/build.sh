@@ -22,6 +22,8 @@ dnf5 install -y --setopt=install_weak_deps=False \
 log "Installing dwm-tudor runtime components"
 # These are core to the upstream configuration and are expected to be available
 # in the Bazzite/Fedora repositories (including RPM Fusion where applicable).
+# Bazzite ships terra-bluez. Do not install Fedora bluez or
+# blueman, which requires the conflicting Fedora bluez package.
 dnf5 install -y --setopt=install_weak_deps=False \
     rofi picom dunst feh alacritty polybar \
     papirus-icon-theme pamixer dex-autostart mate-polkit alsa-utils \
@@ -31,7 +33,7 @@ dnf5 install -y --setopt=install_weak_deps=False \
     pipewire pavucontrol gnome-keyring \
     NetworkManager network-manager-applet libnotify rsync \
     xdotool setxkbmap python3-gobject gtk3 \
-    xinput bluez blueman dconf qt6ct \
+    xinput dconf qt6ct \
     google-noto-color-emoji-fonts
 
 # A few optional integrations are not essential to the WM session. Keep the
