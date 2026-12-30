@@ -51,6 +51,7 @@ install_optional flameshot
 # Fedora ships dex-autostart with a different executable name than the upstream
 # setup expects. Provide the compatibility command used by dwm-tudor scripts.
 if command -v dex-autostart >/dev/null 2>&1 && ! command -v dex >/dev/null 2>&1; then
+    install -d -m 0755 /usr/local/bin
     ln -s "$(command -v dex-autostart)" /usr/local/bin/dex
 fi
 
