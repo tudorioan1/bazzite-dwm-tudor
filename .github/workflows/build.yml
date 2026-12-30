@@ -71,8 +71,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          mkdir -p "$HOME/.docker"
+
           printf '%s' "$GH_TOKEN" | podman login ghcr.io \
+            --compat-auth-file "$HOME/.docker/config.json" \
             --username "$GITHUB_ACTOR" --password-stdin
+
+          test -s "$HOME/.docker/config.json"
 
       - name: Build image
         run: |
