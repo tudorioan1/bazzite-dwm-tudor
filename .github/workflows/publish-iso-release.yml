@@ -1,0 +1,128 @@
+name: Publish existing ISO as GitHub Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Find the newest ISO artifact
+        id: find
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" > /tmp/artifacts.json
+
+          ARTIFACT="$(jq -cer '
+            ([.artifacts[]
+              | select(.expired == false)
+              | select(.workflow_run.id != null)
+              | select((.name | ascii_downcase | contains("iso"))) ]
+              | sort_by(.created_at) | last)
+            // ([.artifacts[]
+              | select(.expired == false)
+              | select(.workflow_run.id != null) ]
+              | sort_by(.created_at) | last)
+          ' /tmp/artifacts.json)"
+
+          ARTIFACT_NAME="$(jq -r '.name' <<< "$ARTIFACT")"
+          RUN_ID="$(jq -r '.workflow_run.id' <<< "$ARTIFACT")"
+          HEAD_SHA="$(jq -r '.workflow_run.head_sha' <<< "$ARTIFACT")"
+
+          if [[ -z "$ARTIFACT_NAME" || "$ARTIFACT_NAME" == "null" || -z "$RUN_ID" || "$RUN_ID" == "null" || -z "$HEAD_SHA" || "$HEAD_SHA" == "null" ]]; then
+            echo "Could not identify a usable Actions artifact." >&2
+            exit 1
+          fi
+
+          echo "Found artifact '$ARTIFACT_NAME' from workflow run $RUN_ID"
+          echo "artifact_name=$ARTIFACT_NAME" >> "$GITHUB_OUTPUT"
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          echo "tag_name=iso-run-$RUN_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Download the existing ISO artifact (no rebuild)
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.find.outputs.artifact_name }}
+          run-id: ${{ steps.find.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: downloaded-artifact
+
+      - name: Prepare release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mapfile -d '' ISO_FILES < <(find downloaded-artifact -type f -iname '*.iso' -print0)
+          if (( ${#ISO_FILES[@]} == 0 )); then
+            echo "The downloaded artifact does not contain an .iso file. Contents:" >&2
+            find downloaded-artifact -maxdepth 4 -type f -print >&2
+            exit 1
+          fi
+          if (( ${#ISO_FILES[@]} > 1 )); then
+            echo "More than one ISO was found; refusing to publish an ambiguous release." >&2
+            printf '%s\n' "${ISO_FILES[@]}" >&2
+            exit 1
+          fi
+
+          ISO="${ISO_FILES[0]}"
+          OUT="release-assets"
+          mkdir -p "$OUT"
+          SIZE="$(stat -c '%s' "$ISO")"
+          LIMIT=$((1800 * 1000 * 1000))
+
+          if (( SIZE > LIMIT )); then
+            echo "ISO is larger than 1.8 GB; splitting it into release-safe parts."
+            split -b 1800M -d -a 3 "$ISO" "$OUT/Bazzite-DWM-Tudor.iso.part-"
+            (
+              cd "$OUT"
+              sha256sum Bazzite-DWM-Tudor.iso.part-* > PARTS-SHA256SUMS
+            )
+            sha256sum "$ISO" | awk '{print $1 "  Bazzite-DWM-Tudor.iso"}' > "$OUT/ISO-SHA256.txt"
+            cat > "$OUT/README.txt" <<'EOF'
+          This ISO was split into multiple files because GitHub limits the size of each release asset.
+          
+          Download ALL files named Bazzite-DWM-Tudor.iso.part-XXX into the same folder.
+          On Linux, join them in order with:
+            cat Bazzite-DWM-Tudor.iso.part-* > Bazzite-DWM-Tudor.iso
+          
+          Verify the downloaded parts first:
+            sha256sum -c PARTS-SHA256SUMS
+          Then verify the reconstructed ISO:
+            sha256sum -c ISO-SHA256.txt
+          EOF
+          else
+            cp "$ISO" "$OUT/Bazzite-DWM-Tudor.iso"
+            (
+              cd "$OUT"
+              sha256sum Bazzite-DWM-Tudor.iso > SHA256SUMS
+            )
+            cat > "$OUT/README.txt" <<'EOF'
+          Download Bazzite-DWM-Tudor.iso and SHA256SUMS.
+          On Linux, verify the ISO with:
+            sha256sum -c SHA256SUMS
+          EOF
+          fi
+
+          echo "Prepared release files:"
+          ls -lh "$OUT"
+
+      - name: Create GitHub Release and upload ISO
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.find.outputs.tag_name }}
+          target_commitish: ${{ steps.find.outputs.head_sha }}
+          name: Bazzite DWM Tudor ISO (run ${{ steps.find.outputs.run_id }})
+          body_path: release-assets/README.txt
+          files: |
+            release-assets/*
+          fail_on_unmatched_files: true
+          token: ${{ secrets.GITHUB_TOKEN }}
