@@ -69,4 +69,5 @@ A full image build needs Podman/Buildah, network access, and the selected Bazzit
 - [dwm-tudor](https://github.com/tudorioan1/dwm-tudor)
 - [Universal Blue image-template](https://github.com/ublue-os/image-template)
 - [Bazzite NVIDIA image variants](https://docs.bazzite.gg/General/FAQ/)
-The dwm-tudor source is cloned from https://github.com/tudorioan1/dwm-tudor at build time and remains subject to its upstream license. Bazzite and Universal Blue components retain their respective upstream licenses.
+
+- The dwm-tudor source is cloned from https://github.com/tudorioan1/dwm-tudor at build time and remains subject to its upstream license. Bazzite and Universal Blue components retain their respective upstream licenses.
