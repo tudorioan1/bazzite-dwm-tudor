@@ -1,18 +1,20 @@
 # syntax=docker/dockerfile:1.7
 
-# Build context: helper scripts and files are mounted only during the build.
+# Base image argument must be declared before the first FROM
+ARG BASE_IMAGE=ghcr.io/ublue-os/bazzite-nvidia-open:stable
+
+# Build context containing helper scripts and configuration
 FROM scratch AS ctx
+
 COPY build_files/ /
 COPY system_files/ /system_files/
 
-# NVIDIA modern cards (Turing and newer) by default.
-# For Maxwell/Pascal/Volta, override BASE_IMAGE with:
-# ghcr.io/ublue-os/bazzite-nvidia:stable
-ARG BASE_IMAGE=ghcr.io/ublue-os/bazzite-nvidia-open:stable
-FROM ${BASE_IMAGE}
+# Final Bazzite image
+FROM ${BASE_IMAGE} AS final
 
 ARG DWMTUDOR_REPO=https://github.com/tudorioan1/dwm-tudor.git
 ARG DWMTUDOR_REF=main
+
 ENV DWMTUDOR_REPO=${DWMTUDOR_REPO} \
     DWMTUDOR_REF=${DWMTUDOR_REF}
 
