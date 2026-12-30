@@ -1,0 +1,158 @@
+name: Build installable Live ISO
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  build-iso:
+    name: Build Bazzite dwm-tudor Live ISO
+    runs-on: ubuntu-26.04
+    env:
+      BASE_IMAGE: ghcr.io/ublue-os/bazzite:stable
+      FLATPAK_DIR_SHORTNAME: kde_flatpaks
+
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
+        with:
+          preinstalled-runtimes: true
+
+      - name: Mount Podman storage on BTRFS
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo truncate -s 110G /mnt/podman-storage.img
+          sudo mkfs.btrfs -f -m single -d single /mnt/podman-storage.img
+          sudo podman system reset --force
+          sudo systemctl stop podman.service
+
+          LOOP=$(sudo losetup --find --show --direct-io=on /mnt/podman-storage.img)
+          sudo mkdir -p /mnt/podman-storage
+          sudo mount -o compress-force=zstd:2,discard=async,noatime "$LOOP" /mnt/podman-storage
+          sudo mkdir -p /mnt/podman-storage/storage /mnt/podman-storage/tmp
+          sudo mount --bind /mnt/podman-storage/storage /var/lib/containers/storage
+          sudo systemctl start podman.service
+
+      - name: Checkout this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Checkout upstream Bazzite installer sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ublue-os/bazzite
+          ref: main
+          path: upstream-bazzite
+          sparse-checkout: installer
+          sparse-checkout-cone-mode: true
+
+      - name: Prepare image reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMAGE_NAME="$(basename "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          IMAGE_REF="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}:latest"
+          {
+            echo "IMAGE_NAME=${IMAGE_NAME}"
+            echo "IMAGE_REF=${IMAGE_REF}"
+            echo "USER_UID=$(id -u)"
+            echo "USER_GID=$(id -g)"
+          } >> "$GITHUB_ENV"
+          echo "Installer payload: ${IMAGE_REF}"
+
+      - name: Login to GHCR and verify the published image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          AUTH_FILE="${RUNNER_TEMP}/ghcr-auth.json"
+          printf '%s' "$GH_TOKEN" | sudo podman login ghcr.io \
+            --authfile "$AUTH_FILE" \
+            --username "$GITHUB_ACTOR" \
+            --password-stdin
+          sudo chmod 600 "$AUTH_FILE"
+          echo "GHCR_AUTH_FILE=${AUTH_FILE}" >> "$GITHUB_ENV"
+
+          sudo env REGISTRY_AUTH_FILE="$AUTH_FILE" podman pull \
+            --retry=5 --retry-delay=5s "$IMAGE_REF"
+          sudo podman image inspect "$IMAGE_REF" >/dev/null
+
+      - name: Prepare upstream installer for private GHCR payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("upstream-bazzite/installer/Containerfile")
+          content = path.read_text()
+
+          bind_mount = "RUN --mount=type=bind,source=./.,target=/src \\\n"
+          secret_mount = (
+              bind_mount
+              + "    --mount=type=secret,id=ghcr-auth,target=/run/secrets/ghcr-auth \\\n"
+          )
+          if bind_mount not in content:
+              raise SystemExit("Upstream Containerfile changed: expected RUN bind mount was not found")
+          content = content.replace(bind_mount, secret_mount, 1)
+
+          env_line = "env \\\n"
+          auth_env_line = "env REGISTRY_AUTH_FILE=/run/secrets/ghcr-auth \\\n"
+          if env_line not in content:
+              raise SystemExit("Upstream Containerfile changed: expected env line was not found")
+          content = content.replace(env_line, auth_env_line, 1)
+          path.write_text(content)
+          PY
+
+          test -f upstream-bazzite/installer/build.sh
+          test -f "upstream-bazzite/installer/${FLATPAK_DIR_SHORTNAME}/flatpaks"
+
+      - name: Build Bazzite Live installer payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo env TMPDIR=/mnt/podman-storage/tmp podman build \
+            --cap-add sys_admin \
+            --security-opt label=disable \
+            --secret "id=ghcr-auth,src=${GHCR_AUTH_FILE}" \
+            --build-arg "BASE_IMAGE=${BASE_IMAGE}" \
+            --build-arg "INSTALL_IMAGE_PAYLOAD=${IMAGE_REF}" \
+            --build-arg "FLATPAK_DIR_SHORTNAME=${FLATPAK_DIR_SHORTNAME}" \
+            --tag localhost/payload:latest \
+            upstream-bazzite/installer/
+
+          sudo podman image exists localhost/payload:latest
+          sudo rm -f "${GHCR_AUTH_FILE}"
+
+      - name: Build Live ISO with Titanoboa
+        id: build
+        uses: ublue-os/titanoboa@cb43b4bd9a015fa70dd12a92668fb8d928128416
+        with:
+          image-ref: localhost/payload:latest
+          iso-dest: bazzite-dwm-tudor-live-amd64.iso
+
+      - name: Prepare ISO and checksum
+        env:
+          ISO_SOURCE: ${{ steps.build.outputs.iso-dest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$ISO_SOURCE"
+          mkdir -p output
+          mv "$ISO_SOURCE" output/bazzite-dwm-tudor-live-amd64.iso
+          cd output
+          sha256sum bazzite-dwm-tudor-live-amd64.iso \
+            | tee bazzite-dwm-tudor-live-amd64.iso-CHECKSUM
+
+      - name: Upload ISO and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bazzite-dwm-tudor-live-iso
+          path: output/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

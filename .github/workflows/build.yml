@@ -29,7 +29,7 @@ env:
 
 jobs:
   build:
-    name: Build and push OCI image
+    name: Build, push, verify and sign OCI image
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -70,28 +70,61 @@ jobs:
       - name: Login to GHCR
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
         run: |
+          set -euo pipefail
           mkdir -p "$HOME/.docker"
-
           printf '%s' "$GH_TOKEN" | podman login ghcr.io \
             --compat-auth-file "$HOME/.docker/config.json" \
             --username "$GITHUB_ACTOR" --password-stdin
-
           test -s "$HOME/.docker/config.json"
 
       - name: Build image
+        shell: bash
         run: |
+          set -euo pipefail
           podman build --pull=always \
             --build-arg "BASE_IMAGE=${BASE_IMAGE}" \
             --build-arg "DWMTUDOR_REF=${DWMTUDOR_REF}" \
             --tag "${IMAGE_REF}" \
             --file Containerfile .
 
-      - name: Push image
+      - name: Push image with fresh registry-compatible layers
         id: push
+        shell: bash
         run: |
-          podman push --digestfile=/tmp/image-digest "${IMAGE_REF}"
-          echo "digest=$(cat /tmp/image-digest)" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+
+          # Recompress layers so GHCR receives fresh, standard gzip blobs.
+          # This also avoids reusing the missing blob referenced by the old latest manifest.
+          podman push \
+            --authfile "$HOME/.docker/config.json" \
+            --retry=5 \
+            --retry-delay=5s \
+            --format=oci \
+            --compression-format=gzip \
+            --compression-level=1 \
+            --force-compression \
+            --digestfile=/tmp/image-digest \
+            "${IMAGE_REF}"
+
+          DIGEST="$(cat /tmp/image-digest)"
+          test -n "$DIGEST"
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify image can be pulled back from GHCR
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Clear local image storage so this is a fresh pull from GHCR.
+          podman system reset --force
+          podman pull \
+            --authfile "$HOME/.docker/config.json" \
+            --retry=5 --retry-delay=5s \
+            "${IMAGE_REF}"
+          podman image inspect "${IMAGE_REF}" >/dev/null
+          echo "GHCR pull verification succeeded for ${IMAGE_REF}."
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -99,7 +132,13 @@ jobs:
       - name: Sign image
         env:
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DIGEST: ${{ steps.push.outputs.digest }}
+        shell: bash
         run: |
-          cosign sign -y --key env://COSIGN_PRIVATE_KEY \
+          set -euo pipefail
+          cosign sign -y \
+            --registry-username "$GITHUB_ACTOR" \
+            --registry-password "$GH_TOKEN" \
+            --key env://COSIGN_PRIVATE_KEY \
             "${IMAGE_REGISTRY}/${IMAGE_NAME}@${DIGEST}"
