@@ -1,86 +1,94 @@
 # Bazzite dwm-tudor (NVIDIA)
 
-#### ***WARNING!*** - This configuration is currently in beta state and issues might occur.
+> **Beta:** this project is still being tested. Back up your data before installing.
 
-Custom bootc image based on Bazzite NVIDIA with the upstream [dwm-tudor](https://github.com/tudorioan1/dwm-tudor) desktop installed as an X11 session.
+[Bazzite](https://bazzite.gg/) with the [dwm-tudor](https://github.com/tudorioan1/dwm-tudor) desktop preinstalled: a fast, keyboard-driven tiling setup on top of Bazzite's gaming stack and NVIDIA drivers.
 
-## Important architecture notes
+This is an unofficial community image, not affiliated with Bazzite or Universal Blue.
 
-- The default base is `ghcr.io/ublue-os/bazzite-nvidia-open:stable` for Turing and newer NVIDIA GPUs (GTX 16-series and RTX).
-- For Maxwell, Pascal, or Volta NVIDIA GPUs (for example GTX 900/10-series or Titan V), select the **legacy** option in the `Build and publish Bazzite dwm-tudor` workflow. That uses `ghcr.io/ublue-os/bazzite-nvidia:stable`.
-- Bazzite 44 uses Plasma Login Manager. This image installs SDDM with an X11 greeter and makes it the display manager, because dwm is an X11 session. **dwm** is preselected on first boot; Plasma stays installed and can be chosen from the session menu.
-- The installer may sit on `Deploying image: layers already present: 0; layers needed: ...` for a long time without any visible progress.
-- dwm-tudor is X11-only; this image installs Xorg and the X session entry. It does not provide a Wayland dwm session.
-- The image build downloads the selected `dwm-tudor` ref at build time. For reproducible builds, set `dwm_ref` to a specific upstream tag or commit SHA in the workflow input.
+## Features
 
-## What is included
+- **dwm-tudor** tiling window manager with Polybar, Rofi, Dunst and Picom
+- Alacritty terminal, Thunar file manager, lock screen, screenshots and wallpaper picker
+- Live themes and a Control Center (<kbd>Super</kbd> + <kbd>F1</kbd>)
+- KDE Plasma remains available from the login screen
+- **Atomic system:** updates are applied as a whole image and can be rolled back
 
-The build script installs and compiles the upstream dwm fork using its Makefile. That installs:
+## Requirements
 
-- patched `dwm`, `dwm-lock`, `dwm-session`, and the SDDM X session entry;
-- upstream configuration trees, helper scripts, Polybar/Rofi/Dunst/Picom configurations and theme files;
-- default dotfiles into `/etc/skel`, so newly created users receive the dwm-tudor configuration;
-- Polybar, Rofi, Picom, Dunst, Alacritty, Thunar, GTK Control Center dependencies, Xorg, Nerd Fonts and the upstream wallpaper collection;
-- `xprintidle` for the upstream idle/sleep integration when its source build succeeds.
+- 64-bit UEFI PC
+- NVIDIA **GTX 16-series, RTX 20-series or newer** (the published `latest` image uses the open kernel modules)
+- At least 64 GB of disk space
+- An internet connection for updates
 
-The Fedora installer is **not** executed. Its package list and font/wallpaper setup are adapted into an image build. No `sudo dnf`, interactive prompts, per-user `chown`, or display-manager auto-detection is run in the image build.
+dwm runs on **X11 only**. There is no Wayland dwm session.
 
-## Create your repository
+## Install
 
-1. Create a new **public or private** GitHub repository named `bazzite-dwm-tudor`.
-2. Copy the contents of this folder to the repository's root and push to the `main` branch.
-3. In the repository, open **Settings → Actions → General** and allow GitHub Actions to run. The default `GITHUB_TOKEN` should have read/write access to packages; check **Workflow permissions** if the push to GHCR is denied.
-4. Generate a passwordless Cosign key pair on a trusted machine:
+### Option 1: ISO
 
-   ```bash
-   COSIGN_PASSWORD="" cosign generate-key-pair
-   ```
+1. Get the ISO from [Releases](https://github.com/tudorioan1/bazzite-dwm-tudor/releases) and follow the download, verify and join steps written there.
+2. Write it to a USB drive (16 GB or larger) with [Fedora Media Writer](https://github.com/FedoraQt/MediaWriter) or Ventoy.
+3. Boot from the USB drive and start **Install to Hard Drive**.
+4. Be patient at `Deploying image: layers already present: 0; layers needed: ...`. It can stay unchanged for a long time.
 
-5. Add the contents of `cosign.key` as a GitHub Actions repository secret named `SIGNING_SECRET`. Keep `cosign.key` private and never commit it. The public key `cosign.pub` can be kept separately for image verification.
-6. If your card is legacy, add a repository variable under **Settings → Secrets and variables → Actions → Variables** named `NVIDIA_VARIANT` with value `legacy`. The default is `open`. Manual workflow input overrides the variable for that run; the variable keeps scheduled and push builds on the same driver family.
-7. Run **Actions → Build and publish Bazzite dwm-tudor → Run workflow**. Choose `open` for Turing+ or `legacy` for Maxwell/Pascal/Volta. Leave `dwm_ref` as `main` initially.
-8. When the image build and signing finish, run **Actions → Build installable ISO → Run workflow**. The resulting ISO and checksums are uploaded as a workflow artifact.
+With Secure Boot enabled, the Universal Blue key has to be enrolled. See the [Bazzite documentation](https://docs.bazzite.gg/).
 
-## Install without the ISO
-
-On an existing Bazzite KDE install (`bazzite-nvidia-open` for Turing and newer), with the GHCR package set to public:
+### Option 2: from an existing Bazzite KDE install
 
 ```bash
-sudo bootc switch ghcr.io/OWNER/bazzite-dwm-tudor:latest
+sudo bootc switch ghcr.io/tudorioan1/bazzite-dwm-tudor:latest
 systemctl reboot
 ```
 
-`/etc/skel` only applies to new users, so create a new user for dwm-tudor. `sudo bootc rollback` returns to the previous system.
-
-## Build outputs
-
-The image is published at:
-
-```text
-ghcr.io/OWNER/REPOSITORY:latest
-```
-
-The ISO artifact is named `bazzite-dwm-tudor-anaconda-iso`.
-
-## Local syntax checks
+Existing users do not receive the dwm-tudor configuration, so create a new one and log in with it:
 
 ```bash
-bash -n build_files/build.sh
+sudo useradd -m -G wheel newuser
+sudo passwd newuser
 ```
 
-A full image build needs Podman/Buildah, network access, and the selected Bazzite NVIDIA base image. The ISO workflow follows the current Universal Blue image-template `bootc-image-builder` Anaconda ISO pipeline. OSBuild now documents `anaconda-iso` as a compatibility type and recommends the newer `bootc-installer` / generic-ISO path for new pipelines; this workflow mirrors the template's current Action for a simpler first build.
+## First steps
 
-## Caveats / next iteration
+Log in and pick **dwm** in the session menu. <kbd>Super</kbd> is the Windows key.
 
-- This is a starter repository, not a verified prebuilt image. The first GitHub Actions run is the integration test. Package availability can change between Bazzite/Fedora streams; the build will fail loudly for required packages.
-- `dwm-tudor`'s own update command assumes a conventional mutable development workflow. The OS image remains immutable; update the image by rebuilding and switching to the newly published image rather than running arbitrary system-wide `make install` commands on the deployed host.
-- GTK theme choices such as Materia and Bibata, the optional `nwg-look` COPR integration, browser selection, and the separate `mybash` prompt are intentionally not installed automatically; they are optional parts of the upstream Fedora installer's interactive post-install flow.
-- If you want Plasma packages completely removed rather than just using dwm as the session, treat that as a separate image-hardening step and test it in a VM first. The default Bazzite image is designed around KDE and this starter avoids removing core desktop packages.
+| Keys | Action |
+| --- | --- |
+| <kbd>Super</kbd> + <kbd>/</kbd> | Show all keybindings |
+| <kbd>Super</kbd> + <kbd>X</kbd> | Terminal |
+| <kbd>Super</kbd> + <kbd>R</kbd> | App launcher |
+| <kbd>Super</kbd> + <kbd>B</kbd> | Browser |
+| <kbd>Super</kbd> + <kbd>E</kbd> | File manager |
+| <kbd>Super</kbd> + <kbd>Q</kbd> | Close window |
+| <kbd>Super</kbd> + <kbd>J</kbd> / <kbd>K</kbd> | Focus next / previous window |
+| <kbd>Super</kbd> + <kbd>Enter</kbd> | Move window to master |
+| <kbd>Super</kbd> + <kbd>1</kbd>–<kbd>6</kbd> | Switch workspace |
+| <kbd>Super</kbd> + <kbd>Shift</kbd> + <kbd>1</kbd>–<kbd>6</kbd> | Send window to workspace |
+| <kbd>Super</kbd> + <kbd>M</kbd> | Fullscreen |
+| <kbd>Super</kbd> + <kbd>F1</kbd> | Control Center |
+| <kbd>Super</kbd> + <kbd>F2</kbd> | Wallpaper picker |
+| <kbd>Super</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd> | Screenshot of an area |
+| <kbd>Super</kbd> + <kbd>Ctrl</kbd> + <kbd>L</kbd> | Lock screen |
+| <kbd>Super</kbd> + <kbd>Ctrl</kbd> + <kbd>Q</kbd> | Power menu |
 
-## Upstream references
+## Customize
 
-- [dwm-tudor](https://github.com/tudorioan1/dwm-tudor)
-- [Universal Blue image-template](https://github.com/ublue-os/image-template)
-- [Bazzite NVIDIA image variants](https://docs.bazzite.gg/General/FAQ/)
+Your settings are in `~/.config`. Keybindings live in `hotkeys.toml` and reload as soon as you save. See the [dwm-tudor documentation](https://github.com/tudorioan1/dwm-tudor) for themes and window rules.
 
-- The dwm-tudor source is cloned from https://github.com/tudorioan1/dwm-tudor at build time and remains subject to its upstream license. Bazzite and Universal Blue components retain their respective upstream licenses.
+## Update and roll back
+
+```bash
+sudo bootc upgrade     # download the newest image
+systemctl reboot       # apply it
+sudo bootc rollback    # return to the previous version, then reboot
+```
+
+Updates replace the system, not your personal configuration. The dwm-tudor updater is removed on purpose. For extra apps, prefer Flatpak or Homebrew.
+
+## Problems
+
+[Open an issue](https://github.com/tudorioan1/bazzite-dwm-tudor/issues) with your GPU model, the output of `sudo bootc status` and a description of what happened.
+
+## Credits
+
+[dwm-tudor](https://github.com/tudorioan1/dwm-tudor), [Bazzite](https://github.com/ublue-os/bazzite) and [Universal Blue](https://universal-blue.org/). Each component keeps its own license.
