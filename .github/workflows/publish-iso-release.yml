@@ -11,6 +11,10 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
+      # The 9 GB ISO plus its split parts do not fit on a stock runner.
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
+
       - name: Find the newest ISO artifact
         id: find
         shell: bash
@@ -58,62 +62,120 @@ jobs:
 
       - name: Prepare release assets
         shell: bash
+        env:
+          TAG_NAME: ${{ steps.find.outputs.tag_name }}
         run: |
           set -euo pipefail
 
           mapfile -d '' ISO_FILES < <(find downloaded-artifact -type f -iname '*.iso' -print0)
-          if (( ${#ISO_FILES[@]} == 0 )); then
-            echo "The downloaded artifact does not contain an .iso file. Contents:" >&2
-            find downloaded-artifact -maxdepth 4 -type f -print >&2
-            exit 1
-          fi
-          if (( ${#ISO_FILES[@]} > 1 )); then
-            echo "More than one ISO was found; refusing to publish an ambiguous release." >&2
-            printf '%s\n' "${ISO_FILES[@]}" >&2
+          if (( ${#ISO_FILES[@]} != 1 )); then
+            echo "Expected exactly one .iso in the artifact, found ${#ISO_FILES[@]}:" >&2
+            find downloaded-artifact -maxdepth 4 -type f >&2
             exit 1
           fi
 
           ISO="${ISO_FILES[0]}"
+          NAME="Bazzite-DWM-Tudor.iso"
           OUT="release-assets"
+          URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${TAG_NAME}"
+          ARIA="aria2c -c -x 16 -s 16 -k 1M --file-allocation=none --summary-interval=1"
+          F='```'
           mkdir -p "$OUT"
           SIZE="$(stat -c '%s' "$ISO")"
-          LIMIT=$((1800 * 1000 * 1000))
+          ISO_SUM="$(sha256sum "$ISO" | awk '{print $1}')"
+          LIMIT="${SPLIT_LIMIT:-1800000000}"
 
           if (( SIZE > LIMIT )); then
-            echo "ISO is larger than 1.8 GB; splitting it into release-safe parts."
-            split -b 1800M -d -a 3 "$ISO" "$OUT/Bazzite-DWM-Tudor.iso.part-"
-            (
-              cd "$OUT"
-              sha256sum Bazzite-DWM-Tudor.iso.part-* > PARTS-SHA256SUMS
-            )
-            sha256sum "$ISO" | awk '{print $1 "  Bazzite-DWM-Tudor.iso"}' > "$OUT/ISO-SHA256.txt"
-            cat > "$OUT/README.txt" <<'EOF'
-          This ISO was split into multiple files because GitHub limits the size of each release asset.
-          
-          Download ALL files named Bazzite-DWM-Tudor.iso.part-XXX into the same folder.
-          On Linux, join them in order with:
-            cat Bazzite-DWM-Tudor.iso.part-* > Bazzite-DWM-Tudor.iso
-          
-          Verify the downloaded parts first:
-            sha256sum -c PARTS-SHA256SUMS
-          Then verify the reconstructed ISO:
-            sha256sum -c ISO-SHA256.txt
+            split -b "$LIMIT" -d -a 3 "$ISO" "$OUT/$NAME.part-"
+            rm -f "$ISO"
+            (cd "$OUT" && sha256sum "$NAME".part-* > PARTS-SHA256SUMS)
+            echo "$ISO_SUM  $NAME" > "$OUT/ISO-SHA256.txt"
+            mapfile -t PARTS < <(cd "$OUT" && ls "$NAME".part-*)
+
+            # Prove the parts rebuild the original ISO before publishing them.
+            REBUILT="$(cat "$OUT/$NAME".part-* | sha256sum | awk '{print $1}')"
+            [[ "$REBUILT" == "$ISO_SUM" ]] || { echo "Parts do not match the ISO" >&2; exit 1; }
+
+            WIN="$(IFS=+; echo "${PARTS[*]}")"
+
+            {
+              cat <<EOF
+          This ISO was split into ${#PARTS[@]} files because GitHub limits the size of each release asset.
+
+          **Download ALL files** named \`$NAME.part-XXX\` (${PARTS[0]##*.} to ${PARTS[-1]##*.}) plus \`PARTS-SHA256SUMS\` and \`ISO-SHA256.txt\` into the same folder.
+
+          ## 1. Download
+
+          I recommend [aria2c](https://aria2.github.io/). It opens multiple connections per file and can resume interrupted downloads.
+
+          Install it with your package manager:
+
+          ${F}bash
+          sudo dnf install aria2      # Fedora
+          sudo apt install aria2      # Debian / Ubuntu
+          sudo pacman -S aria2        # Arch
+          brew install aria2          # Bazzite and other atomic systems
+          ${F}
+
+          Then run these commands (if one is interrupted, run it again and it resumes):
+
+          ${F}bash
           EOF
+              for file in "${PARTS[@]}" PARTS-SHA256SUMS ISO-SHA256.txt; do
+                echo "$ARIA \"$URL/$file\""
+              done
+              cat <<EOF
+          ${F}
+
+          ## 2. Verify the parts
+
+          ${F}bash
+          sha256sum -c PARTS-SHA256SUMS
+          ${F}
+
+          ## 3. Join them
+
+          Linux:
+
+          ${F}bash
+          cat $NAME.part-* > $NAME
+          ${F}
+
+          Windows (Command Prompt):
+
+          ${F}bat
+          copy /b $WIN $NAME
+          ${F}
+
+          ## 4. Verify the ISO
+
+          ${F}bash
+          sha256sum -c ISO-SHA256.txt
+          ${F}
+
+          On Windows, run \`certutil -hashfile $NAME SHA256\` and compare the result with:
+
+          ${F}
+          $ISO_SUM
+          ${F}
+          EOF
+            } > release-notes.md
           else
-            cp "$ISO" "$OUT/Bazzite-DWM-Tudor.iso"
-            (
-              cd "$OUT"
-              sha256sum Bazzite-DWM-Tudor.iso > SHA256SUMS
-            )
-            cat > "$OUT/README.txt" <<'EOF'
-          Download Bazzite-DWM-Tudor.iso and SHA256SUMS.
-          On Linux, verify the ISO with:
-            sha256sum -c SHA256SUMS
+            mv "$ISO" "$OUT/$NAME"
+            echo "$ISO_SUM  $NAME" > "$OUT/ISO-SHA256.txt"
+            cat > release-notes.md <<EOF
+          Download \`$NAME\` and \`ISO-SHA256.txt\`, then verify:
+
+          ${F}bash
+          $ARIA "$URL/$NAME"
+          $ARIA "$URL/ISO-SHA256.txt"
+          sha256sum -c ISO-SHA256.txt
+          ${F}
           EOF
           fi
 
-          echo "Prepared release files:"
           ls -lh "$OUT"
+          cat release-notes.md
 
       - name: Create GitHub Release and upload ISO
         uses: softprops/action-gh-release@v3
@@ -121,7 +183,7 @@ jobs:
           tag_name: ${{ steps.find.outputs.tag_name }}
           target_commitish: ${{ steps.find.outputs.head_sha }}
           name: Bazzite DWM Tudor ISO (run ${{ steps.find.outputs.run_id }})
-          body_path: release-assets/README.txt
+          body_path: release-notes.md
           files: |
             release-assets/*
           fail_on_unmatched_files: true
