@@ -8,7 +8,8 @@ Custom bootc image based on Bazzite NVIDIA with the upstream [dwm-tudor](https:/
 
 - The default base is `ghcr.io/ublue-os/bazzite-nvidia-open:stable` for Turing and newer NVIDIA GPUs (GTX 16-series and RTX).
 - For Maxwell, Pascal, or Volta NVIDIA GPUs (for example GTX 900/10-series or Titan V), select the **legacy** option in the `Build and publish Bazzite dwm-tudor` workflow. That uses `ghcr.io/ublue-os/bazzite-nvidia:stable`.
-- Bazzite's standard desktop base is KDE Plasma. This first version keeps the Bazzite base intact and adds `dwm-tudor` as an X11 session visible in SDDM. Select **dwm-tudor** in the SDDM session selector on first login; the image enables SDDM's last-session preference. Plasma packages are not forcibly removed in this starter because removing core packages from Bazzite can create an unsupported image state.
+- Bazzite 44 uses Plasma Login Manager. This image installs SDDM with an X11 greeter and makes it the display manager, because dwm is an X11 session. **dwm** is preselected on first boot; Plasma stays installed and can be chosen from the session menu.
+- The installer may sit on `Deploying image: layers already present: 0; layers needed: ...` for a long time without any visible progress.
 - dwm-tudor is X11-only; this image installs Xorg and the X session entry. It does not provide a Wayland dwm session.
 - The image build downloads the selected `dwm-tudor` ref at build time. For reproducible builds, set `dwm_ref` to a specific upstream tag or commit SHA in the workflow input.
 
@@ -39,6 +40,17 @@ The Fedora installer is **not** executed. Its package list and font/wallpaper se
 6. If your card is legacy, add a repository variable under **Settings → Secrets and variables → Actions → Variables** named `NVIDIA_VARIANT` with value `legacy`. The default is `open`. Manual workflow input overrides the variable for that run; the variable keeps scheduled and push builds on the same driver family.
 7. Run **Actions → Build and publish Bazzite dwm-tudor → Run workflow**. Choose `open` for Turing+ or `legacy` for Maxwell/Pascal/Volta. Leave `dwm_ref` as `main` initially.
 8. When the image build and signing finish, run **Actions → Build installable ISO → Run workflow**. The resulting ISO and checksums are uploaded as a workflow artifact.
+
+## Install without the ISO
+
+On an existing Bazzite KDE install (`bazzite-nvidia-open` for Turing and newer), with the GHCR package set to public:
+
+```bash
+sudo bootc switch ghcr.io/OWNER/bazzite-dwm-tudor:latest
+systemctl reboot
+```
+
+`/etc/skel` only applies to new users, so create a new user for dwm-tudor. `sudo bootc rollback` returns to the previous system.
 
 ## Build outputs
 

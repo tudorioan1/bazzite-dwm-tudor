@@ -17,7 +17,13 @@ dnf5 install -y --setopt=install_weak_deps=False \
     pam-devel cairo-devel gdk-pixbuf2-devel \
     libXext-devel libXScrnSaver-devel \
     xorg-x11-server-Xorg xorg-x11-xinit \
+    xorg-x11-drv-libinput \
     xrandr xsetroot xset xprop
+
+# Bazzite 44 (Fedora 44) replaced SDDM with Plasma Login Manager. dwm is an
+# X11-only session, so install SDDM with its X11 greeter back.
+log "Installing SDDM (X11 greeter)"
+dnf5 install -y --setopt=install_weak_deps=False sddm sddm-x11
 
 log "Installing dwm-tudor runtime components"
 # These are core to the upstream configuration and are expected to be available
@@ -46,7 +52,10 @@ install_optional() {
         fi
     done
 }
-install_optional flameshot
+# Tools called by the dwm-tudor scripts and hotkeys (screenshots, volume,
+# brightness keys, theme reload, lock-before-sleep).
+install_optional flameshot xrdb xrefresh xbacklight \
+    pulseaudio-utils wireplumber dbus-tools
 
 # Fedora ships dex-autostart with a different executable name than the upstream
 # setup expects. Provide the compatibility command used by dwm-tudor scripts.
@@ -72,6 +81,11 @@ sed -i \
     's/^OPTIMISATIONS =.*/OPTIMISATIONS = -march=x86-64 -mtune=generic -O2/' \
     config.mk
 
+# Remove the updater/installer UI and fix paths before anything is installed.
+python3 /ctx/patch-dwm-tudor.py
+bash -n scripts/dwm-controlcenter
+python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' scripts/dwm-controlcenter-ui
+
 log "Building and installing dwm, dwm-lock, X session, configs and scripts"
 make clean
 make
@@ -84,6 +98,13 @@ make install \
     CFG_DIR=/etc/skel/.config \
     DATA_DIR=/etc/skel/.local/share/dwm-tudor \
     OWNER=root
+
+# The Makefile creates absolute symlinks (e.g. polybar/config.ini) that point
+# inside /etc/skel. New users would inherit links into the read-only skeleton,
+# so make every such link relative.
+while IFS= read -r -d '' link; do
+    ln -sfnr "$(readlink "$link")" "$link"
+done < <(find /etc/skel -type l -lname '/etc/skel/*' -print0)
 
 # The Fedora installer builds this small helper from a pinned upstream release;
 # dwm-tudor uses it for the inactivity/sleep timer.
@@ -152,15 +173,32 @@ if [[ ! -d /etc/skel/Pictures/backgrounds/.git ]]; then
     rm -rf "$BG_TMP"
 fi
 
-# Bazzite Desktop's SDDM is retained; the upstream Makefile installs the
-# dwm-tudor X11 session entry in /usr/share/xsessions.
-systemctl enable sddm.service || warn "Could not enable SDDM; check the selected Bazzite base image."
-systemctl set-default graphical.target || true
+# Make SDDM the only display manager. dwm-session and the X session entry are
+# installed by the upstream Makefile.
+systemctl disable plasmalogin.service 2>/dev/null || true
+systemctl enable --force sddm.service
+systemctl set-default graphical.target
 
 # Refresh font cache and verify the session entry exists.
 fc-cache -f >/dev/null 2>&1 || true
 test -x /usr/bin/dwm
 test -x /usr/bin/dwm-session
 test -f /usr/share/xsessions/dwm.desktop
+test -x /usr/bin/Xorg
+test -x /usr/bin/xprintidle
+test ! -e /usr/bin/dwm-update
+test -f /usr/share/applications/thunar.desktop
+for font in 'JetBrainsMono Nerd Font' 'Iosevka Nerd Font' 'Material Icons' Feather; do
+    fc-list | grep -i "$font" >/dev/null
+done
+test -x /usr/bin/dwm-lock
+grep -qx 'Exec=/usr/bin/dwm-session' /usr/share/xsessions/dwm.desktop
+test -x /etc/skel/.local/share/dwm-tudor/scripts/autostart.sh
+test -x /etc/skel/.config/polybar/launch.sh
+test "$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")" = sddm.service
+for bin in alacritty thunar picom rofi polybar dunst feh; do
+    command -v "$bin" >/dev/null
+done
+test -e /etc/skel/.config/polybar/config.ini
 
 log "dwm-tudor image layer is ready"
